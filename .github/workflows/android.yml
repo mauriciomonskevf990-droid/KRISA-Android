@@ -1,5 +1,4 @@
-
-name: Build KRISA Android APK
+name: KRISA Android APK Build
 
 on:
   push:
@@ -15,14 +14,86 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
+
+      - name: Prepare project
+        run: |
+          set -e
+
+          mkdir -p app/src/main/java/com/galaxy/liveoverlay
+          mkdir -p app/src/main/res/values
+
+          cp KRISA_AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp KRISA_MainActivity.java app/src/main/java/com/galaxy/liveoverlay/MainActivity.java
+          cp KRISA_OverlayService.java app/src/main/java/com/galaxy/liveoverlay/OverlayService.java
+          cp KRISA_styles.xml app/src/main/res/values/styles.xml
+          cp KRISA_gradle.properties gradle.properties
+
+          test -s app/src/main/AndroidManifest.xml
+          test -s app/src/main/java/com/galaxy/liveoverlay/MainActivity.java
+          test -s app/src/main/java/com/galaxy/liveoverlay/OverlayService.java
+
+      - name: Create Gradle files
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "KRISA-Android"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.galaxy.liveoverlay'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.galaxy.liveoverlay'
+                  minSdk 26
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
 
       - name: Install Gradle
         run: |
@@ -30,33 +101,14 @@ jobs:
           unzip -q gradle-8.7-bin.zip
           echo "$GITHUB_WORKSPACE/gradle-8.7/bin" >> "$GITHUB_PATH"
 
-      - name: Find Android project
-        id: project
-        run: |
-          SETTINGS=$(find . -name settings.gradle -o -name settings.gradle.kts | head -n 1)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle not found"
-            find . -maxdepth 5 -type f
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-          test -f "$PROJECT_DIR/app/build.gradle" || {
-            echo "ERROR: app/build.gradle not found"
-            exit 1
-          }
-
       - name: Build APK
-        run: |
-          gradle -p "${{ steps.project.outputs.dir }}" --no-daemon assembleDebug
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KRISA-Android-APK
-          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
 
