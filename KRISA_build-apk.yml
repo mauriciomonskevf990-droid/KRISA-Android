@@ -21,36 +21,48 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK
+      - name: Install Android SDK packages
+        shell: bash
         run: |
-          sdkmanager "platforms;android-35" \
-                     "build-tools;35.0.0" \
-                     "platform-tools"
+          set -euo pipefail
+          sdkmanager --version
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Check source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            KRISA_AndroidManifest.xml \
+            KRISA_MainActivity.java \
+            KRISA_OverlayService.java \
+            KRISA_styles.xml
+          do
+            if [ ! -s "$file" ]; then
+              echo "::error::Required source file is missing or empty: $file"
+              exit 1
+            fi
+          done
 
       - name: Create Android project structure
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p app/src/main/java/com/galaxy/liveoverlay
           mkdir -p app/src/main/res/values
 
-          cp KRISA_AndroidManifest.xml \
-             app/src/main/AndroidManifest.xml
-
-          cp KRISA_MainActivity.java \
-             app/src/main/java/com/galaxy/liveoverlay/MainActivity.java
-
-          if [ -f KRISA_OverlayService.java ]; then
-            cp KRISA_OverlayService.java \
-               app/src/main/java/com/galaxy/liveoverlay/OverlayService.java
-          else
-            echo "ERROR: KRISA_OverlayService.java is missing"
-            exit 1
-          fi
-
+          cp KRISA_AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp KRISA_MainActivity.java app/src/main/java/com/galaxy/liveoverlay/MainActivity.java
+          cp KRISA_OverlayService.java app/src/main/java/com/galaxy/liveoverlay/OverlayService.java
           cp KRISA_styles.xml app/src/main/res/values/styles.xml
 
           if [ -f KRISA_gradle.properties ]; then
@@ -58,7 +70,10 @@ jobs:
           fi
 
       - name: Create Gradle configuration
+        shell: bash
         run: |
+          set -euo pipefail
+
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories {
@@ -75,46 +90,90 @@ jobs:
               }
           }
           rootProject.name = "KRISA-Android"
-          include ':app'
+          include(":app")
           EOF
 
           cat > build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.5.2' apply false
+              id "com.android.application" version "8.5.2" apply false
           }
           EOF
 
           cat > app/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application'
+              id "com.android.application"
           }
 
           android {
-              namespace 'com.galaxy.liveoverlay'
+              namespace "com.galaxy.liveoverlay"
               compileSdk 35
 
               defaultConfig {
-                  applicationId 'com.galaxy.liveoverlay'
+                  applicationId "com.galaxy.liveoverlay"
                   minSdk 26
                   targetSdk 28
                   versionCode 1
-                  versionName '1.0'
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              buildTypes {
+                  debug {
+                      debuggable true
+                  }
               }
           }
           EOF
 
-      - name: Install Gradle
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        shell: bash
         run: |
-          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
-          unzip -q gradle-8.7-bin.zip
-          echo "$GITHUB_WORKSPACE/gradle-8.7/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          gradle --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+      - name: Validate APK
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Upload APK
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::APK was not created or is empty: $APK"
+            find app/build/outputs -maxdepth 5 -type f -print || true
+            exit 1
+          fi
+
+          echo "APK size:"
+          du -h "$APK"
+
+          echo "Checking APK archive..."
+          unzip -t "$APK"
+
+          echo "Checking compiled application bytecode..."
+          if ! unzip -l "$APK" | grep -q "classes.dex"; then
+            echo "::error::APK does not contain classes.dex; this is not a complete installable app."
+            exit 1
+          fi
+
+          echo "Checking Android package metadata..."
+          "$AAPT" dump badging "$APK" | tee apk-metadata.txt
+          grep -q "package: name='com.galaxy.liveoverlay'" apk-metadata.txt
+
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
           name: KRISA-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
