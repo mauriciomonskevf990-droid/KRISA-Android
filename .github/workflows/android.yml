@@ -24,10 +24,11 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install SDK packages
         run: |
+          yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-35" \
             "build-tools;35.0.0" \
             "platform-tools"
@@ -97,7 +98,7 @@ jobs:
 
       - name: Install Gradle
         run: |
-          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          wget -q https://gradle.org
           unzip -q gradle-8.7-bin.zip
           echo "$GITHUB_WORKSPACE/gradle-8.7/bin" >> "$GITHUB_PATH"
 
@@ -110,5 +111,6 @@ jobs:
           name: KRISA-Android-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
 
 
