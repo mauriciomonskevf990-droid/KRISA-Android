@@ -96,11 +96,10 @@ jobs:
           }
           EOF
 
-      - name: Install Gradle
-        run: |
-          wget -q https://gradle.org
-          unzip -q gradle-8.7-bin.zip
-          echo "$GITHUB_WORKSPACE/gradle-8.7/bin" >> "$GITHUB_PATH"
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
@@ -111,6 +110,4 @@ jobs:
           name: KRISA-Android-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-
 
